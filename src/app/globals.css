@@ -471,3 +471,32 @@
     background-size: 22px 22px;
   }
 }
+
+/* Zentra visual system — shared, lightweight presentation layer. */
+@layer components {
+  .panel { border: 1px solid var(--border); border-radius: 1.75rem; box-shadow: var(--shadow-card); }
+  .panel-raised { border: 1px solid var(--border); border-radius: 1.5rem; }
+  .well { border-radius: 1.25rem; }
+  .segmented { border-radius: 999px; padding: .3rem; }
+  .segmented-item { border-radius: 999px; min-height: 2.5rem; }
+  .btn-quiet { border-radius: 999px; min-height: 2.75rem; }
+  .field-input { border-radius: 1rem; }
+  .page-width { width: min(1320px, calc(100% - 2rem)); }
+  @supports (backdrop-filter: blur(12px)) {
+    .panel-raised { background: color-mix(in srgb, var(--paper) 94%, transparent); backdrop-filter: blur(12px); }
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .btn-quiet, .segmented-item { transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, box-shadow 160ms ease; }
+}
+@media (max-width: 640px) {
+  @layer components {
+    .page-width { width: calc(100% - 1.25rem); }
+    .panel { border-radius: 1.25rem; }
+    .segmented { border-radius: 1.25rem; }
+    .field-input { font-size: 1rem; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-animate="enter"] { animation: none; }
+}
