@@ -154,10 +154,6 @@ const SIGNER_CHECK_CHOICES: readonly {
 }[] = [
   { label: "No extra check", value: "none" },
   {
-    label: "Email them a one-time code when they open the link",
-    value: "email_code",
-  },
-  {
     label: "Ask for an access code you give them yourself",
     value: "access_code",
   },
@@ -503,8 +499,8 @@ function SignerCard({
   if (step === 1) {
     routeLabel =
       stepSize > 1
-        ? "Receives the invitation immediately after send, and signs at the same time as the others in step 1."
-        : "Receives the invitation immediately after send.";
+        ? "Link ready to share immediately, signs at the same time as the others in step 1."
+        : "Link ready to share immediately.";
   } else if (together) {
     routeLabel = `Signs at the same time as Signer ${String(order - 1)}, once ${previous} ${finishes}.`;
   } else {
@@ -715,7 +711,7 @@ function SignerCard({
             <span className="font-normal text-(--secondary)">(optional)</span>
           </p>
           <p className="text-[0.8125rem] leading-5 text-(--secondary)">
-            By default anyone holding the emailed link can sign. Pick a check
+            By default anyone holding the private link can sign. Pick a check
             when the signer&apos;s identity matters.
           </p>
           {checkChoice === "both" ? (

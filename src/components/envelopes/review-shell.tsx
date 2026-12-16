@@ -17,13 +17,10 @@ import {
 } from "@/components/ui/dialog";
 import type { ReviewEnvelopeData } from "@/lib/envelopes";
 import { PERMITTED_USE_PATH } from "@/lib/permitted-uses";
-import { formatReminderInterval } from "@/lib/services/reminders";
 import { describeSigningOrderCount } from "@/lib/signing-steps";
 import {
   DEFAULT_ENVELOPE_DEADLINE_DAYS,
-  DEFAULT_ENVELOPE_REMINDER_DAYS,
   ENVELOPE_DEADLINE_DAY_OPTIONS,
-  ENVELOPE_REMINDER_DAY_OPTIONS,
 } from "@/lib/types/domain";
 import { getSignerPalette } from "./signer-palette";
 
@@ -87,7 +84,7 @@ function describeSignatureLevel(level: SignatureLevel, providerName: string) {
 }
 
 function buildSuccessMessage(firstSignerName: string) {
-  return `Envelope sent. ${firstSignerName} has been notified.`;
+  return `Links ready to share with ${firstSignerName}. No messages were sent.`;
 }
 
 export function ReviewShell({
@@ -98,12 +95,16 @@ export function ReviewShell({
   const [deadlineDays, setDeadlineDays] = useState<number>(
     DEFAULT_ENVELOPE_DEADLINE_DAYS,
   );
-  const [reminderDays, setReminderDays] = useState<number | null>(
-    DEFAULT_ENVELOPE_REMINDER_DAYS,
-  );
+  const [reminderDays, setReminderDays] = useState<number | null>();
   const [signatureLevel, setSignatureLevel] =
     useState<SignatureLevel>("simple");
   const [isConfirmationOpen, setIsConfirmationOpen] = useState(false);
+  const [shareLinks, setShareLinks] = useState<Array<{
+    signerId: string;
+    name: string;
+    url: string;
+  }> | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [sendPhase, setSendPhase] = useState<SendPhase>("idle");
   const [sendError, setSendError] = useState<string | null>(null);
@@ -157,7 +158,7 @@ export function ReviewShell({
         body: JSON.stringify({
           expiresInDays: deadlineDays,
           permittedUseConfirmed: true,
-          reminderIntervalDays: reminderDays,
+          reminderIntervalDays: null,
           ...(record?.signingProvider ? { signatureLevel } : {}),
         }),
         headers: {
@@ -168,6 +169,7 @@ export function ReviewShell({
       const payload = (await response.json().catch(() => null)) as {
         error?: string;
         notifiedSignerName?: string;
+        shareLinks?: Array<{ signerId: string; name: string; url: string }>;
         redirectPath?: string;
         signNowEmailed?: boolean;
         signNowPath?: string;
@@ -187,6 +189,11 @@ export function ReviewShell({
       setNotice(buildSuccessMessage(notifiedSignerName));
       setSendPhase("idle");
 
+      if (payload?.shareLinks?.length) {
+        setShareLinks(payload.shareLinks);
+        return;
+      }
+
       // The sender waits for no email: they choose to sign now or later.
       if (payload?.signNowPath?.startsWith("/sign/")) {
         setSignNow({
@@ -205,6 +212,56 @@ export function ReviewShell({
       setSendPhase("error");
     }
   }
+
+  if (shareLinks)
+    return (
+      <div className="space-y-5">
+        <PageHeader
+          title="Links ready to share"
+          description="No emails or WhatsApp messages were sent."
+        />
+        <section className="panel space-y-4 p-5">
+          {shareLinks.map((link) => (
+            <div key={link.signerId} className="well space-y-2 p-4">
+              <p className="font-semibold">{link.name}</p>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  className="field-input min-w-0 flex-1"
+                  aria-label={`Signing link for ${link.name}`}
+                  value={link.url}
+                  readOnly
+                  onFocus={(event) => event.target.select()}
+                />
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(link.url);
+                      setCopyFeedback(`Link copied for ${link.name}.`);
+                    } catch {
+                      setCopyFeedback("Select the link and copy it manually.");
+                    }
+                  }}
+                >
+                  Copy link
+                </button>
+              </div>
+            </div>
+          ))}
+          <p className="text-sm text-(--secondary)">
+            Share each private link only with its intended signer. Links for
+            following steps appear on the envelope page once their turn starts.
+          </p>
+          {copyFeedback ? <p role="status">{copyFeedback}</p> : null}
+          <ShellButton
+            onClick={() => window.location.assign(`/envelopes/${envelopeId}`)}
+          >
+            View envelope
+          </ShellButton>
+        </section>
+      </div>
+    );
 
   if (initialState === "error") {
     return (
@@ -402,7 +459,7 @@ export function ReviewShell({
             {activeRecord.copyRecipients.length > 0 ? (
               <div className="well mt-3 p-4">
                 <p className="text-[0.9375rem] font-bold text-(--fg)">
-                  Copies when everyone has signed
+                  Copy recipients (share the finished document manually)
                 </p>
                 <ul className="mt-2 space-y-1 text-sm leading-6 text-(--secondary)">
                   {activeRecord.copyRecipients.map((recipient) => (
@@ -416,8 +473,8 @@ export function ReviewShell({
 
             <p className="notice notice-accent mt-4 font-medium">
               {signsAtTheSameTime
-                ? "After you send, everyone numbered 1 receives an email with a link to sign. Signers with the same number sign at the same time, and the next number is invited once they have all signed."
-                : "After you send, Signer 1 will receive an email with a link to sign. Each signer is notified in order after the previous signer completes."}
+                ? "Prepare individual links for everyone numbered 1. The next step becomes available once they have all signed. Share each link yourself."
+                : "Prepare a private link for Signer 1. Share it yourself. Each next signer’s link becomes available once the previous signer completes."}
             </p>
 
             <div className="well mt-4 p-4">
@@ -441,35 +498,10 @@ export function ReviewShell({
                     ))}
                   </select>
                 </label>
-                <label className="grid gap-1.5">
-                  <span className="text-[0.8125rem] font-semibold text-(--secondary)">
-                    Automatic reminders
-                  </span>
-                  <select
-                    className="field-input"
-                    disabled={sendPhase === "sending" || Boolean(notice)}
-                    onChange={(event) =>
-                      setReminderDays(
-                        event.target.value === "off"
-                          ? null
-                          : Number(event.target.value),
-                      )
-                    }
-                    value={reminderDays ?? "off"}
-                  >
-                    <option value="off">{formatReminderInterval(null)}</option>
-                    {ENVELOPE_REMINDER_DAY_OPTIONS.map((days) => (
-                      <option key={days} value={days}>
-                        {formatReminderInterval(days)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
               </div>
               <p className="mt-3 text-sm leading-6 text-(--secondary)">
-                Signing links stop working at the deadline. Reminders go to the
-                signer whose turn it is until they sign. You can change both
-                later from the envelope.
+                Signing links stop working at the deadline. No emails or
+                WhatsApp messages are sent. You can change the deadline later.
               </p>
             </div>
 
@@ -530,7 +562,7 @@ export function ReviewShell({
             ← Back
           </ShellButton>
           <ShellButton disabled={!canSend} onClick={openConfirmation}>
-            Send envelope
+            Prepare signing links
           </ShellButton>
         </div>
       </section>
@@ -688,7 +720,6 @@ function SendConfirmationDialog({
   deadlineDays,
   errorMessage,
   firstSignerName,
-  firstStepSize,
   isSending,
   onCancel,
   onConfirm,
@@ -697,8 +728,6 @@ function SendConfirmationDialog({
   title,
 }: SendConfirmationDialogProps) {
   const [isPermittedUseConfirmed, setIsPermittedUseConfirmed] = useState(false);
-  const peopleCount = signerCount + approverCount;
-  const firstLabel = approverCount > 0 ? "person" : "signer";
 
   return (
     <Dialog
@@ -712,18 +741,15 @@ function SendConfirmationDialog({
       <DialogContent className="max-w-md sm:p-8" showCloseButton={false}>
         <div className="space-y-4">
           <DialogHeader className="space-y-3">
-            <DialogTitle>Send this envelope?</DialogTitle>
+            <DialogTitle>Prepare signing links?</DialogTitle>
             <DialogDescription asChild>
               <div className="space-y-3 text-sm leading-6 text-(--secondary)">
                 <p>
-                  &quot;{title}&quot; will be sent to{" "}
+                  &quot;{title}&quot; will be prepared for{" "}
                   {describeSigningOrderPeople(signerCount, approverCount)}.{" "}
-                  {peopleCount === 1
-                    ? `${firstSignerName} will be notified immediately.`
-                    : firstStepSize > 1
-                      ? `${firstSignerName} will be notified immediately, ${approverCount > 0 ? "to act" : "to sign"} at the same time.`
-                      : `The first ${firstLabel} (${firstSignerName}) will be notified immediately.`}{" "}
-                  The request expires in {deadlineDays} days.
+                  Links for {firstSignerName} will be available to share
+                  manually. No messages will be sent. The request expires in{" "}
+                  {deadlineDays} days.
                 </p>
                 {signatureType ? (
                   <p>

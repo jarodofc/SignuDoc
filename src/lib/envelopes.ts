@@ -178,7 +178,7 @@ type SendDraftEnvelopeInput = {
    * "embedded": signers sign inside another app (see embedding.ts), so no
    * invitations or reminders are emailed. API only. "email" by default.
    */
-  delivery?: "email" | "embedded";
+  delivery?: "email" | "embedded" | "manual";
   /** How many days signers get. The default applies when left out. */
   expiresInDays?: number;
   /** Days between automatic reminders. Null or left out means none. */
@@ -252,7 +252,7 @@ type EnvelopeRow = {
   completedAt: number | null;
   createdAt: number;
   declinedAt: number | null;
-  delivery?: "email" | "embedded";
+  delivery?: "email" | "embedded" | "manual";
   evidenceKey: string | null;
   expiresAt: number | null;
   id: string;
@@ -514,7 +514,7 @@ export type EnvelopeDetailData = {
   /** Set while the envelope is out for signature. */
   deadline: EnvelopeDetailDeadline | null;
   /** "email", or "embedded" when signers sign inside another app. */
-  delivery?: "email" | "embedded";
+  delivery?: "email" | "embedded" | "manual";
   /** Days between automatic reminders while it is out. Null when off. */
   reminderIntervalDays: number | null;
   envelopeId: string;
@@ -1983,6 +1983,10 @@ function buildDetailSignerStatusDetail(
 
   if (signer.status === "notified") {
     const sentAt = signer.lastNotifiedAt ?? signer.turnStartedAt;
+    if (envelope.delivery === "manual")
+      return sentAt
+        ? { label: "Link ready", timestamp: sentAt }
+        : { label: "Link ready" };
     if (envelope.status === "voided") {
       return sentAt
         ? { label: "Notified", timestamp: sentAt }
@@ -2382,10 +2386,19 @@ export async function getEnvelopeDetailDataForUser(
   const nowUnixTimestamp = Math.floor(Date.now() / 1000);
   const expired = isEnvelopeExpired(envelope, nowUnixTimestamp);
 
-  if (envelope.status === "sent" && waitingSigners.length > 0 && expired) {
+  if (
+    envelope.delivery !== "manual" &&
+    envelope.status === "sent" &&
+    waitingSigners.length > 0 &&
+    expired
+  ) {
     // A reminder would carry a link that no longer works.
     manualReminder = { canSend: false, nextAvailableAt: null };
-  } else if (envelope.status === "sent" && waitingSigners.length > 0) {
+  } else if (
+    envelope.delivery !== "manual" &&
+    envelope.status === "sent" &&
+    waitingSigners.length > 0
+  ) {
     const canSend = waitingSigners.some((signer) =>
       isManualNudgeAvailable(signer.lastNudgedAt, nowUnixTimestamp),
     );
@@ -2417,7 +2430,7 @@ export async function getEnvelopeDetailDataForUser(
     delivery: envelope.delivery ?? "email",
     envelopeId,
     reminderIntervalDays:
-      envelope.status === "sent" && envelope.delivery !== "embedded"
+      envelope.status === "sent" && (envelope.delivery ?? "email") === "email"
         ? (envelope.reminderIntervalDays ?? null)
         : null,
     manualReminder,
@@ -3105,7 +3118,8 @@ export async function sendDraftEnvelope(
     );
   }
 
-  const emailService = createEmailServiceForSending();
+  const emailService =
+    delivery === "email" ? createEmailServiceForSending() : null;
   const storageService = createStorageService();
   const sourcePdfHead = await storageService.headObject(envelope.sourcePdfKey);
 
@@ -3119,7 +3133,7 @@ export async function sendDraftEnvelope(
   const sentAt = Math.floor(Date.now() / 1000);
   const expiresAt = deadlineFromDays(sentAt, input.expiresInDays);
   const reminderIntervalDays =
-    delivery === "embedded" ? null : (input.reminderIntervalDays ?? null);
+    delivery !== "email" ? null : (input.reminderIntervalDays ?? null);
   const issuedLinks = new Map<string, IssuedSigningLink>();
 
   for (const signer of firstSigners) {
@@ -3192,6 +3206,18 @@ export async function sendDraftEnvelope(
         }
       }
 
+      if (delivery === "manual") {
+        const lockedChecks = await listSignerCheckSettings(envelopeId, tx);
+        if (
+          [...lockedChecks.values()].some((check) => check.requireEmailCode)
+        ) {
+          throw new EnvelopeMutationError(
+            "Manual links do not send email codes. Select an access code or no email verification for each signer.",
+            400,
+          );
+        }
+      }
+
       await tx.query(
         `
           UPDATE signers
@@ -3227,6 +3253,11 @@ export async function sendDraftEnvelope(
       if (delivery === "embedded") {
         await tx.query(
           `UPDATE envelopes SET delivery = 'embedded' WHERE id = $1`,
+          [envelopeId],
+        );
+      } else if (delivery === "manual") {
+        await tx.query(
+          `UPDATE envelopes SET delivery = 'manual' WHERE id = $1`,
           [envelopeId],
         );
       }
@@ -3307,7 +3338,7 @@ export async function sendDraftEnvelope(
           ipAddress: input.ipAddress ?? null,
           metadata: {
             ...(input.apiKeyId ? { apiKeyId: input.apiKeyId } : {}),
-            ...(delivery === "embedded" ? { delivery } : {}),
+            ...(delivery !== "email" ? { delivery } : {}),
             // The send route refuses a send without this confirmation.
             expiresAt,
             reminderIntervalDays,
@@ -3344,7 +3375,7 @@ export async function sendDraftEnvelope(
     throw error;
   }
 
-  if (delivery === "embedded") {
+  if (delivery !== "email") {
     // No invitation: the app asks the API for a link for each signer
     // whose turn it is (see embedding.ts). The envelope is out for
     // signature now, so its envelope.sent webhook can go.
@@ -3363,8 +3394,19 @@ export async function sendDraftEnvelope(
       ),
       redirectPath: `/envelopes/${envelopeId}`,
       sentAt,
+      ...(delivery === "manual"
+        ? {
+            shareLinks: firstSigners.map((signer) => ({
+              signerId: signer.id,
+              name: signer.name,
+              url: issuedLinks.get(signer.id)!.url,
+            })),
+          }
+        : {}),
     });
   }
+
+  if (!emailService) throw new Error("Email delivery is not configured.");
 
   // The first invitation decides whether the envelope went out. If it
   // fails, nothing has been delivered, and the envelope goes back to being
@@ -3980,7 +4022,7 @@ export async function correctSentEnvelopeSigner(
       [nowUnixTimestamp, envelopeId],
     );
 
-    if (invitationNeeded && issuedLink) {
+    if (invitationNeeded && issuedLink && envelope.delivery === "email") {
       const mailer =
         emailService ??
         createEmailService(
@@ -4106,7 +4148,7 @@ export async function changeEnvelopeReminders(
       throw new EnvelopeMutationError("Envelope not found.", 404);
     }
 
-    if (envelope.status === "sent" && envelope.delivery === "embedded") {
+    if (envelope.status === "sent" && envelope.delivery !== "email") {
       throw new EnvelopeMutationError(
         "This envelope is signed in another app, so SignuDoc does not send automatic reminders for it.",
         409,
@@ -4199,7 +4241,7 @@ async function voidSentEnvelopeOnce(
   );
   const voidedAt = Math.floor(Date.now() / 1000);
   const emailService =
-    invitedSigners.length > 0
+    invitedSigners.length > 0 && envelope.delivery !== "manual"
       ? (givenEmailService ?? createEmailServiceForSending())
       : null;
   const storageService = givenStorageService ?? createStorageService();

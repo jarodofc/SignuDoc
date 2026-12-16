@@ -55,7 +55,7 @@ type ScheduleRun = {
 };
 
 export type ExpiredEnvelopeRow = {
-  delivery: "email" | "embedded";
+  delivery: "email" | "embedded" | "manual";
   expiresAt: number;
   id: string;
   ownerEmail: string;
@@ -93,6 +93,7 @@ async function listExpiredEnvelopesToNotify(
       FROM envelopes e
       JOIN "user" u ON u.id = e.user_id
       WHERE e.status = 'sent'
+        AND e.delivery <> 'manual'
         AND e.expires_at IS NOT NULL
         AND e.expires_at <= $1
         AND e.expiry_notified_at IS NULL
@@ -206,6 +207,7 @@ async function sendExpiryNotices({
   const expired = await listExpiredEnvelopesToNotify(now, database);
 
   for (const envelope of expired) {
+    if (envelope.delivery === "manual") continue;
     if (outOfTime()) {
       summary.stoppedEarly = true;
       return;

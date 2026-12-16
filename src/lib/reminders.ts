@@ -51,7 +51,7 @@ import {
 import { escapeHtml } from "./utils/html.ts";
 
 type ReminderEnvelopeRow = {
-  delivery: "email" | "embedded";
+  delivery: "email" | "embedded" | "manual";
   expiresAt: number | null;
   id: string;
   ownerEmail: string;
@@ -335,7 +335,7 @@ function getAutomaticReminderObstacle(
   signer: ReminderSignerRow,
   now: number,
 ): string | null {
-  if (envelope.delivery === "embedded") {
+  if (envelope.delivery === "embedded" || envelope.delivery === "manual") {
     return "This envelope is signed in another app, so SignuDoc does not send automatic reminders for it.";
   }
 
@@ -426,7 +426,10 @@ async function persistReminder(
     // Checked again under the lock: the envelope may have been sent for
     // another app to sign since the early check, and a reminder would
     // retire the link that app holds.
-    if (persistedEnvelope.delivery === "embedded") {
+    if (
+      persistedEnvelope.delivery === "embedded" ||
+      persistedEnvelope.delivery === "manual"
+    ) {
       throw new ReminderMutationError(
         "This envelope is signed in another app, so SignuDoc does not email its signers.",
         409,
@@ -728,7 +731,7 @@ export async function sendManualEnvelopeNudge(
 ) {
   // Its signers sign in another app, which reminds them itself. A reminder
   // would also retire the link that app holds.
-  if (await isEmbeddedEnvelope(envelopeId, database, userId)) {
+  if (await isEmbeddedEnvelope(envelopeId, database, userId, true)) {
     throw new ReminderMutationError(
       "This envelope is signed in another app, so SignuDoc does not email its signers.",
       409,
@@ -850,7 +853,7 @@ export async function sendAutomaticEnvelopeReminder(
     signerId?: string;
   } = {},
 ): Promise<boolean> {
-  if (await isEmbeddedEnvelope(envelopeId, database)) {
+  if (await isEmbeddedEnvelope(envelopeId, database, undefined, true)) {
     return false;
   }
 

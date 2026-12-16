@@ -269,9 +269,9 @@ export function EnvelopeDetailShell({
           ),
       }).map((part, index) => <Fragment key={index}>{part}</Fragment>);
   const isEmbedded = record.delivery === "embedded";
-  const reminderIntervalDays = isEmbedded
-    ? null
-    : (record.reminderIntervalDays ?? null);
+  const isManual = record.delivery === "manual";
+  const reminderIntervalDays =
+    isEmbedded || isManual ? null : (record.reminderIntervalDays ?? null);
   const canChangeReminders = canEditAutomaticReminders({
     delivery: record.delivery,
     isOwnEnvelope,
@@ -691,13 +691,15 @@ export function EnvelopeDetailShell({
                 >
                   Void envelope
                 </ShellButton>
-                <ShellButton
-                  disabled={!activeSigner || reminderLimited}
-                  loading={isSendingReminder}
-                  onClick={handleSendReminder}
-                >
-                  Send reminder
-                </ShellButton>
+                {!isManual && !isEmbedded ? (
+                  <ShellButton
+                    disabled={!activeSigner || reminderLimited}
+                    loading={isSendingReminder}
+                    onClick={handleSendReminder}
+                  >
+                    Send reminder
+                  </ShellButton>
+                ) : null}
               </>
             ) : null}
 
@@ -992,6 +994,7 @@ export function EnvelopeDetailShell({
                           {isOwnEnvelope &&
                           activeRecord.status === "sent" &&
                           !record.part11 &&
+                          !isManual &&
                           (signer.status === "waiting" ||
                             signer.status === "pending") ? (
                             <button
@@ -1015,8 +1018,20 @@ export function EnvelopeDetailShell({
                       </div>
 
                       <p className="mt-2 text-sm leading-6 text-(--secondary)">
-                        {signer.metaLabel}
+                        {isManual && signer.status === "waiting"
+                          ? "Ready to share manually."
+                          : signer.metaLabel}
                       </p>
+                      {isManual &&
+                      isOwnEnvelope &&
+                      activeRecord.status === "sent" &&
+                      !isExpired &&
+                      signer.status === "waiting" ? (
+                        <ManualShareLink
+                          envelopeId={envelopeId}
+                          signerId={signer.id}
+                        />
+                      ) : null}
                     </div>
                   </div>
                 </li>
@@ -1030,7 +1045,9 @@ export function EnvelopeDetailShell({
                 Receives a copy
               </h3>
               <p className="mt-1 text-sm leading-6 text-(--secondary)">
-                {describeCopyRecipientDelivery(activeRecord.status)}
+                {isManual
+                  ? "Share the completed document manually."
+                  : describeCopyRecipientDelivery(activeRecord.status)}
               </p>
               <ul className="mt-3 space-y-2">
                 {record.copyRecipients.map((recipient) => (
@@ -1683,5 +1700,94 @@ function ConfirmationDialog({
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function ManualShareLink({
+  envelopeId,
+  signerId,
+}: {
+  envelopeId: string;
+  signerId: string;
+}) {
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  async function generate() {
+    if (
+      busy ||
+      (url &&
+        !window.confirm(
+          "Generating a new link invalidates the previous link. Continue?",
+        ))
+    )
+      return;
+    setBusy(true);
+    setFeedback("");
+    try {
+      const response = await fetch(
+        `/api/envelopes/${encodeURIComponent(envelopeId)}/signers/${encodeURIComponent(signerId)}/share-link`,
+        { method: "POST", cache: "no-store" },
+      );
+      const data = await response.json();
+      if (!response.ok || typeof data.url !== "string")
+        throw new Error(data.error || "Unable to generate link.");
+      setUrl(data.url);
+    } catch (error) {
+      setFeedback(
+        error instanceof Error ? error.message : "Unable to generate link.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url);
+      setFeedback("Link copied.");
+    } catch {
+      setFeedback("Select the link and copy it manually.");
+    }
+  }
+  return (
+    <div className="mt-3 space-y-2">
+      <button
+        type="button"
+        className="btn-quiet"
+        disabled={busy}
+        onClick={generate}
+      >
+        {busy
+          ? "Generating..."
+          : url
+            ? "Generate a new link"
+            : "Generate signing link"}
+      </button>
+      {url ? (
+        <>
+          <div className="flex flex-wrap gap-2">
+            <input
+              aria-label="Private signing link"
+              readOnly
+              value={url}
+              onFocus={(event) => event.target.select()}
+              className="field-input min-w-0 flex-1"
+            />
+            <button type="button" onClick={copy} className="btn-quiet">
+              Copy link
+            </button>
+          </div>
+          <p className="text-xs text-(--secondary)">
+            Share only with the intended signer. A new link replaces the
+            previous one.
+          </p>
+        </>
+      ) : null}
+      {feedback ? (
+        <p role="status" className="text-sm">
+          {feedback}
+        </p>
+      ) : null}
+    </div>
   );
 }

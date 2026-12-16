@@ -79,6 +79,10 @@ export const sendEnvelopeResponseSchema = z.object({
   notifiedSignerName: z.string().trim().min(1).max(160),
   redirectPath: z.string().trim().min(1),
   sentAt: unixTimestampSchema,
+  /** Private links returned only to the sender for manual delivery. */
+  shareLinks: z
+    .array(z.object({ signerId: idSchema, name: z.string(), url: z.url() }))
+    .optional(),
   /** Whether the sender's own invitation was emailed, with signNowPath. */
   signNowEmailed: z.boolean().optional(),
   /** The sender's own signing page, when they can sign it now. */
@@ -141,7 +145,7 @@ export const signatureLevelSchema = z.enum(["simple", "advanced", "qualified"]);
 export type EnvelopeSignatureLevel = z.infer<typeof signatureLevelSchema>;
 
 /** How signers receive signing links. See embedding.ts. */
-export const envelopeDeliverySchema = z.enum(["email", "embedded"]);
+export const envelopeDeliverySchema = z.enum(["email", "embedded", "manual"]);
 
 export type EnvelopeDelivery = z.infer<typeof envelopeDeliverySchema>;
 

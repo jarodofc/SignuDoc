@@ -162,6 +162,7 @@ type FieldPersistenceUpdate = {
 };
 
 type SigningEnvelopeRow = {
+  delivery?: "email" | "embedded" | "manual";
   completedAt: number | null;
   createdAt: number;
   declinedAt: number | null;
@@ -381,10 +382,12 @@ function getSigningDoneRedirectPath(
   token: string,
   envelopeTitle: string,
   approved = false,
+  manual = false,
 ): string {
   const searchParams = new URLSearchParams();
 
   searchParams.set("title", envelopeTitle);
+  if (manual) searchParams.set("manual", "1");
 
   if (approved) {
     searchParams.set("approved", "1");
@@ -618,6 +621,7 @@ async function getEnvelopeRow(
           source_pdf_hash AS "sourcePdfHash",
           page_count AS "pageCount",
           part11,
+          delivery,
           signature_level AS "signatureLevel",
           signature_provider AS "signatureProvider",
           revision_key AS "revisionKey",
@@ -2874,7 +2878,12 @@ async function submitSigningOnce(
     : null;
   const doneRedirectPath = embedded?.origin
     ? `/embed/sign/${encodeURIComponent(token)}/done?${new URLSearchParams({ origin: embedded.origin, title: context.envelope.title, ...(approval ? { approved: "1" } : {}) }).toString()}`
-    : getSigningDoneRedirectPath(token, context.envelope.title, approval);
+    : getSigningDoneRedirectPath(
+        token,
+        context.envelope.title,
+        approval,
+        context.envelope.delivery === "manual",
+      );
 
   if (approval !== isApprover(context.signer)) {
     throw new SigningMutationError(
@@ -3220,7 +3229,10 @@ async function submitSigningOnce(
       // Nobody to invite while others in this step are still signing. In
       // an embedded envelope nobody is emailed: the app starts the next
       // step's turns, and the signer.signed webhook shows who is next.
-      const invitations = embedded ? [] : nextSignerDeliveries;
+      const invitations =
+        embedded || context.envelope.delivery === "manual"
+          ? []
+          : nextSignerDeliveries;
       // The signature is saved by now, so a failed lookup only leaves the
       // invitations without the name of who each is for.
       const sharingEmail =
@@ -3546,19 +3558,20 @@ async function submitSigningOnce(
     }
 
     try {
-      await sendCompletionEmails({
-        attachments: {
-          recipientCertificate: finalArtifacts.recipientCertificate.body,
-          signedPdf: finalArtifacts.signedPdf.body,
-        },
-        copyRecipients,
-        database,
-        emailService,
-        envelopeId: context.envelope.id,
-        envelopeTitle: context.envelope.title,
-        sender: context.sender,
-        signers: completedSigners,
-      });
+      if (context.envelope.delivery !== "manual")
+        await sendCompletionEmails({
+          attachments: {
+            recipientCertificate: finalArtifacts.recipientCertificate.body,
+            signedPdf: finalArtifacts.signedPdf.body,
+          },
+          copyRecipients,
+          database,
+          emailService,
+          envelopeId: context.envelope.id,
+          envelopeTitle: context.envelope.title,
+          sender: context.sender,
+          signers: completedSigners,
+        });
     } catch (error) {
       console.error(
         `Failed to send completion emails for envelope ${context.envelope.id}:`,
@@ -3970,36 +3983,37 @@ async function declineSigningOnce(
     throw error;
   });
 
-  try {
-    const delivery = await emailService.send(
-      buildDeclineNotificationEmail({
-        branding: await getBranding(),
-        declineReason,
-        envelopeId: context.envelope.id,
-        envelopeTitle: context.envelope.title,
-        rejected: isApprover(context.signer),
-        senderEmail: context.sender.email,
-        senderName: normalizeSenderName(context.sender),
-        signerEmail: context.signer.email,
-        signerName: context.signer.name,
-      }),
-    );
+  if (context.envelope.delivery !== "manual")
+    try {
+      const delivery = await emailService.send(
+        buildDeclineNotificationEmail({
+          branding: await getBranding(),
+          declineReason,
+          envelopeId: context.envelope.id,
+          envelopeTitle: context.envelope.title,
+          rejected: isApprover(context.signer),
+          senderEmail: context.sender.email,
+          senderName: normalizeSenderName(context.sender),
+          signerEmail: context.signer.email,
+          signerName: context.signer.name,
+        }),
+      );
 
-    await recordEmailSent(
-      {
-        envelopeId: context.envelope.id,
-        messageId: delivery.messageId,
-        recipient: context.sender.email,
-        template: "decline_notification",
-      },
-      database,
-    );
-  } catch (error) {
-    console.error(
-      `Failed to send decline notification for envelope ${context.envelope.id}:`,
-      error,
-    );
-  }
+      await recordEmailSent(
+        {
+          envelopeId: context.envelope.id,
+          messageId: delivery.messageId,
+          recipient: context.sender.email,
+          template: "decline_notification",
+        },
+        database,
+      );
+    } catch (error) {
+      console.error(
+        `Failed to send decline notification for envelope ${context.envelope.id}:`,
+        error,
+      );
+    }
 
   return signingDeclineResponseSchema.parse({
     declinedAt,

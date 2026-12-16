@@ -29,6 +29,8 @@ export function describeAutomaticReminders(input: {
   delivery?: EnvelopeDelivery;
   reminderIntervalDays: number | null;
 }): string {
+  if (input.delivery === "manual")
+    return "Manual sharing: no automatic messages are sent.";
   if (input.delivery === "embedded") {
     return "SignuDoc does not send automatic reminders for embedded envelopes.";
   }
@@ -43,7 +45,11 @@ export function canEditAutomaticReminders(input: {
   delivery?: EnvelopeDelivery;
   isOwnEnvelope: boolean;
 }): boolean {
-  return input.isOwnEnvelope && input.delivery !== "embedded";
+  return (
+    input.isOwnEnvelope &&
+    input.delivery !== "embedded" &&
+    input.delivery !== "manual"
+  );
 }
 
 /**

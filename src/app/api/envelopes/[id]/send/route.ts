@@ -91,7 +91,8 @@ export async function POST(
       id,
       {
         expiresInDays: options.data.expiresInDays,
-        reminderIntervalDays: options.data.reminderIntervalDays,
+        delivery: "manual",
+        reminderIntervalDays: null,
         signatureLevel: options.data.signatureLevel,
         ipAddress,
         offerSignNow: true,

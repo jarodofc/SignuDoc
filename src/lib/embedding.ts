@@ -516,6 +516,7 @@ export async function isEmbeddedEnvelope(
   envelopeId: string,
   database: DbExecutor = getDb(),
   ownerId?: string,
+  includeManual = false,
 ): Promise<boolean> {
   const row = await queryOne<{ delivery: string }>(
     database,
@@ -526,5 +527,8 @@ export async function isEmbeddedEnvelope(
     [envelopeId, ownerId ?? null],
   );
 
-  return row?.delivery === "embedded";
+  return (
+    row?.delivery === "embedded" ||
+    (includeManual && row?.delivery === "manual")
+  );
 }

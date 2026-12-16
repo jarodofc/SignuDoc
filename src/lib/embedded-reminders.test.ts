@@ -15,6 +15,7 @@ import {
   getEnvelopeDetailDataForUser,
   sendDraftEnvelope,
 } from "./envelopes.ts";
+import { issueManualSigningLink } from "./manual-signing-links.ts";
 import { sendAutomaticEnvelopeReminder } from "./reminders.ts";
 import type { EmailService } from "./services/email.ts";
 import { createStorageService } from "./services/storage.ts";
@@ -81,7 +82,7 @@ type StoredEnvelope = {
   completedAt: number | null;
   createdAt: number;
   declinedAt: number | null;
-  delivery: "email" | "embedded";
+  delivery: "email" | "embedded" | "manual";
   evidenceKey: string | null;
   expiresAt: number | null;
   id: string;
@@ -114,7 +115,7 @@ function queryResult<T>(rows: T[], rowCount = rows.length): QueryResult {
 }
 
 async function createFakeDb(initial: {
-  delivery: "email" | "embedded";
+  delivery: "email" | "embedded" | "manual";
   reminderIntervalDays: number | null;
   status: "draft" | "sent";
 }) {
@@ -331,6 +332,11 @@ async function createFakeDb(initial: {
       return queryResult([], 0);
     }
 
+    if (sql.startsWith("UPDATE envelopes SET delivery = 'manual'")) {
+      envelope.delivery = "manual";
+      return queryResult([], 1);
+    }
+
     if (sql.startsWith("UPDATE envelopes SET delivery = 'embedded'")) {
       envelope.delivery = "embedded";
       return queryResult([], 1);
@@ -355,8 +361,25 @@ async function createFakeDb(initial: {
       return queryResult([], 1);
     }
 
+    if (
+      sql.startsWith(
+        "SELECT status FROM signers WHERE id = $1 AND envelope_id = $2",
+      )
+    ) {
+      return queryResult(
+        values[0] === signer.id && values[1] === envelopeId
+          ? [{ status: signer.status }]
+          : [],
+      );
+    }
+    if (sql.startsWith("UPDATE signers SET signing_token_hash = $1")) {
+      signer.signingTokenHash = String(values[0]);
+      signer.signingTokenExpiresAt = Number(values[1]);
+      return queryResult([], 1);
+    }
     if (sql.startsWith("UPDATE signers SET status = 'notified'")) {
       signer.status = "notified";
+      signer.signingTokenHash = String(values[0]);
       signer.lastNotifiedAt = Number(values[3]);
       return queryResult([], 1);
     }
@@ -381,7 +404,7 @@ async function createFakeDb(initial: {
     totalCount: 1,
   } as unknown as Pool;
 
-  return { auditEvents, envelope, envelopeId, pool, userId };
+  return { auditEvents, envelope, envelopeId, pool, userId, signer, signerId };
 }
 
 const unusedEmail: EmailService = {
@@ -535,4 +558,75 @@ test("envelope detail hides any legacy reminder schedule on embedded envelopes a
 
   assert.equal(emailedDetail?.delivery, "email");
   assert.equal(emailedDetail?.reminderIntervalDays, 5);
+});
+
+test("manual send gives the owner a private link, requires no email configuration, and disallows reminders", async () => {
+  const db = await createFakeDb({
+    delivery: "email",
+    reminderIntervalDays: null,
+    status: "draft",
+  });
+  const priorDriver = process.env.EMAIL_DRIVER;
+  process.env.EMAIL_DRIVER = "resend";
+  try {
+    const sent = await sendDraftEnvelope(
+      db.userId,
+      db.envelopeId,
+      {
+        delivery: "manual",
+        reminderIntervalDays: 5,
+        senderEmail: "sender@example.test",
+        senderName: "Sender",
+      },
+      { database: db.pool },
+    );
+    assert.equal(db.envelope.delivery, "manual");
+    assert.equal(db.envelope.status, "sent");
+    assert.equal(db.envelope.reminderIntervalDays, null);
+    assert.equal(sent.shareLinks?.length, 1);
+    assert.equal(sent.shareLinks?.[0]?.signerId, db.signerId);
+    assert.match(
+      sent.shareLinks![0].url,
+      /^https:\/\/sign\.example\.test\/sign\//,
+    );
+    assert.equal(
+      db.auditEvents.some((event) => event.event === "email_sent"),
+      false,
+    );
+    assert.equal(
+      await sendAutomaticEnvelopeReminder(db.envelopeId, {
+        database: db.pool,
+        emailService: unusedEmail,
+      }),
+      false,
+    );
+    await assert.rejects(
+      changeEnvelopeReminders(db.userId, db.envelopeId, 1, {
+        database: db.pool,
+      }),
+      { statusCode: 409 },
+    );
+    await assert.rejects(
+      issueManualSigningLink(
+        "not-the-owner",
+        db.envelopeId,
+        db.signerId,
+        db.pool,
+      ),
+      { statusCode: 404 },
+    );
+    const oldHash = db.signer.signingTokenHash;
+    const newLink = await issueManualSigningLink(
+      db.userId,
+      db.envelopeId,
+      db.signerId,
+      db.pool,
+    );
+    assert.notEqual(newLink.url, sent.shareLinks![0].url);
+    assert.notEqual(db.signer.signingTokenHash, oldHash);
+    assert.equal(newLink.expiresAt, db.envelope.expiresAt);
+  } finally {
+    if (priorDriver === undefined) delete process.env.EMAIL_DRIVER;
+    else process.env.EMAIL_DRIVER = priorDriver;
+  }
 });
