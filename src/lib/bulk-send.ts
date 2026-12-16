@@ -104,6 +104,7 @@ export type BulkSendSender = {
 };
 
 type BulkSendOptions = {
+  manualDelivery?: boolean;
   database?: DbPool;
   sender?: BulkSendSender;
   storageService?: StorageService;
@@ -123,6 +124,7 @@ type StoredBatchRow = {
 };
 
 type SendRowContext = {
+  manualDelivery: boolean;
   batch: StoredBatch;
   copyRecipients: NonNullable<BulkSendRequest["copyRecipients"]>;
   database: DbPool;
@@ -237,10 +239,12 @@ function envelopePath(envelopeId: string): string {
 function fingerprintBulkSendRequest(
   templateId: string,
   input: BulkSendRequest,
+  manualDelivery = false,
 ): string {
   return createHash("sha256")
     .update(
       JSON.stringify({
+        ...(manualDelivery ? { delivery: "manual" } : {}),
         copyRecipients: input.copyRecipients ?? [],
         csv: input.csv,
         expiresInDays: input.expiresInDays ?? null,
@@ -538,8 +542,8 @@ async function invitationWasRecorded(
       SELECT 1 AS ok
       FROM audit_events
       WHERE envelope_id = $1
-        AND event = 'email_sent'
-        AND metadata->>'template' = 'signing_invitation'
+        AND ((event = 'email_sent' AND metadata->>'template' = 'signing_invitation')
+          OR (event = 'sent' AND metadata->>'delivery' = 'manual'))
       LIMIT 1
     `,
     [envelopeId],
@@ -581,6 +585,7 @@ async function sendOneRow(
 ): Promise<BulkSendRowResult> {
   const {
     batch,
+    manualDelivery,
     copyRecipients,
     database,
     expiresInDays,
@@ -594,7 +599,10 @@ async function sendOneRow(
     userId,
   } = context;
   const needsSignerUpdate =
-    copyRecipients.length > 0 || requireEmailCode || signatureMeaning !== null;
+    manualDelivery ||
+    copyRecipients.length > 0 ||
+    requireEmailCode ||
+    signatureMeaning !== null;
   let envelopeId = stored?.envelopeId ?? null;
 
   progress.envelopeId = envelopeId;
@@ -723,6 +731,7 @@ async function sendOneRow(
       envelopeId,
       {
         expiresInDays,
+        ...(manualDelivery ? { delivery: "manual" as const } : {}),
         ipAddress: sender.ipAddress,
         reminderIntervalDays,
         senderEmail: sender.email,
@@ -763,6 +772,7 @@ export async function bulkSendFromTemplate(
   input: unknown,
   {
     database = getDb(),
+    manualDelivery = false,
     sender,
     storageService = createStorageService(),
   }: BulkSendOptions = {},
@@ -855,9 +865,14 @@ export async function bulkSendFromTemplate(
 
   const batchKey = parsedInput.batchKey!;
   const copyRecipients = parsedInput.copyRecipients ?? [];
-  const requireEmailCode = parsedInput.requireEmailCode === true;
+  const requireEmailCode =
+    !manualDelivery && parsedInput.requireEmailCode === true;
   const signatureMeaning = parsedInput.signatureMeaning ?? null;
-  const fingerprint = fingerprintBulkSendRequest(template.id, parsedInput);
+  const fingerprint = fingerprintBulkSendRequest(
+    template.id,
+    parsedInput,
+    manualDelivery,
+  );
 
   const batch = await claimBatch(
     userId,
@@ -910,11 +925,14 @@ export async function bulkSendFromTemplate(
       try {
         const result = await sendOneRow(row, stored, {
           batch,
+          manualDelivery,
           copyRecipients,
           database,
           expiresInDays: parsedInput.expiresInDays,
           progress,
-          reminderIntervalDays: parsedInput.reminderIntervalDays,
+          reminderIntervalDays: manualDelivery
+            ? null
+            : parsedInput.reminderIntervalDays,
           requireEmailCode,
           sender: sender!,
           signatureMeaning,

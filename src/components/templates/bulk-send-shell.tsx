@@ -24,14 +24,11 @@ import {
   serializeBulkSendResultsCsv,
 } from "@/lib/bulk-send-csv";
 import { PERMITTED_USE_PATH } from "@/lib/permitted-uses";
-import { formatReminderInterval } from "@/lib/services/reminders";
 import { SIGNATURE_MEANING_DETAILS } from "@/lib/signature-meanings";
 import type { UseTemplateData } from "@/lib/templates";
 import {
   DEFAULT_ENVELOPE_DEADLINE_DAYS,
-  DEFAULT_ENVELOPE_REMINDER_DAYS,
   ENVELOPE_DEADLINE_DAY_OPTIONS,
-  ENVELOPE_REMINDER_DAY_OPTIONS,
   signatureMeanings,
   type SignatureMeaning,
 } from "@/lib/types/domain";
@@ -124,16 +121,12 @@ export function BulkSendShell({
   const [deadlineDays, setDeadlineDays] = useState(
     DEFAULT_ENVELOPE_DEADLINE_DAYS,
   );
-  const [reminderDays, setReminderDays] = useState<number | null>(
-    DEFAULT_ENVELOPE_REMINDER_DAYS,
-  );
   const [copyName, setCopyName] = useState("");
   const [copyEmail, setCopyEmail] = useState("");
   const batchKeyRef = useRef<BulkSendBatchKey>({
     key: newBulkSendBatchKey(),
     requestKey: null,
   });
-  const [requireEmailCode, setRequireEmailCode] = useState(false);
   const [signatureMeaning, setSignatureMeaning] = useState<
     SignatureMeaning | ""
   >("");
@@ -180,8 +173,8 @@ export function BulkSendShell({
     copyRecipients: copyRecipients.length > 0 ? copyRecipients : undefined,
     csv,
     expiresInDays: deadlineDays,
-    reminderIntervalDays: reminderDays,
-    requireEmailCode,
+    reminderIntervalDays: null,
+    requireEmailCode: false,
     signatureMeaning: signatureMeaning || null,
   };
   const requestKey = bulkSendPreviewKey({
@@ -189,8 +182,8 @@ export function BulkSendShell({
     copyName,
     csv,
     expiresInDays: deadlineDays,
-    reminderIntervalDays: reminderDays,
-    requireEmailCode,
+    reminderIntervalDays: null,
+    requireEmailCode: false,
     signatureMeaning: signatureMeaning || null,
   });
   // A check that finishes after the inputs changed describes a different
@@ -442,34 +435,11 @@ export function BulkSendShell({
                   ))}
                 </select>
               </label>
-              <label className="grid gap-1.5">
-                <span className="text-[0.8125rem] font-semibold text-(--secondary)">
-                  Automatic reminders
-                </span>
-                <select
-                  className="field-input"
-                  onChange={(event) =>
-                    setReminderDays(
-                      event.target.value === "off"
-                        ? null
-                        : Number(event.target.value),
-                    )
-                  }
-                  value={reminderDays ?? "off"}
-                >
-                  <option value="off">{formatReminderInterval(null)}</option>
-                  {ENVELOPE_REMINDER_DAY_OPTIONS.map((days) => (
-                    <option key={days} value={days}>
-                      {formatReminderInterval(days)}
-                    </option>
-                  ))}
-                </select>
-              </label>
             </div>
             <p className="text-sm leading-6 text-(--secondary)">
-              Every envelope in the batch gets the same deadline, reminders,
-              copy recipient and extra check. Consent and the audit trail are
-              the same as a hand-sent envelope.
+              Every envelope in the batch gets the same deadline. Open each
+              prepared envelope to generate and copy its private signing links.
+              No emails or WhatsApp messages are sent.
             </p>
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="grid gap-1.5">
@@ -504,16 +474,7 @@ export function BulkSendShell({
                 {copyError}
               </p>
             ) : null}
-            <label className="flex items-start gap-3 text-sm leading-6 text-(--secondary)">
-              <Checkbox
-                checked={requireEmailCode}
-                className="mt-1"
-                onCheckedChange={(checked) =>
-                  setRequireEmailCode(checked === true)
-                }
-              />
-              Email a one-time code when each signer opens the link
-            </label>
+
             {part11Mode ? (
               <label className="grid max-w-md gap-1.5">
                 <span className="text-[0.8125rem] font-semibold text-(--secondary)">
@@ -714,17 +675,17 @@ function SendManyDialog({
       <DialogContent className="max-w-md sm:p-8" showCloseButton={false}>
         <div className="space-y-4">
           <DialogHeader className="space-y-3">
-            <DialogTitle>Send these envelopes?</DialogTitle>
+            <DialogTitle>Prepare these envelopes?</DialogTitle>
             <DialogDescription asChild>
               <div className="space-y-3 text-sm leading-6 text-(--secondary)">
                 <p>
-                  &quot;{templateName}&quot; will be sent as {readyCount}{" "}
+                  &quot;{templateName}&quot; will be prepared as {readyCount}{" "}
                   {readyCount === 1 ? "envelope" : "envelopes"}
                   {skippedCount > 0
                     ? `, and ${String(skippedCount)} ${skippedCount === 1 ? "row" : "rows"} will be skipped`
                     : ""}
-                  . Each envelope is sent on its own, so one failure does not
-                  take the others with it.
+                  . Each envelope is prepared on its own, so one failure does
+                  not take the others with it.
                 </p>
               </div>
             </DialogDescription>

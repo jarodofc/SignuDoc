@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 
 import { DocumentThumbnail } from "@/components/shared/document-thumbnail";
 import { ShellButton } from "@/components/shared/form-shell";
@@ -92,10 +93,10 @@ export function ReviewShell({
   initialState,
   record,
 }: ReviewShellProps) {
+  const router = useRouter();
   const [deadlineDays, setDeadlineDays] = useState<number>(
     DEFAULT_ENVELOPE_DEADLINE_DAYS,
   );
-  const [reminderDays, setReminderDays] = useState<number | null>();
   const [signatureLevel, setSignatureLevel] =
     useState<SignatureLevel>("simple");
   const [isConfirmationOpen, setIsConfirmationOpen] = useState(false);
@@ -254,9 +255,7 @@ export function ReviewShell({
             following steps appear on the envelope page once their turn starts.
           </p>
           {copyFeedback ? <p role="status">{copyFeedback}</p> : null}
-          <ShellButton
-            onClick={() => window.location.assign(`/envelopes/${envelopeId}`)}
-          >
+          <ShellButton onClick={() => router.push(`/envelopes/${envelopeId}`)}>
             View envelope
           </ShellButton>
         </section>

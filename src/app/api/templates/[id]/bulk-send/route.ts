@@ -83,6 +83,7 @@ export async function POST(request: Request, context: BulkSendRouteContext) {
   try {
     const result = await bulkSendFromTemplate(session.user.id, id, body, {
       database: getDb(),
+      manualDelivery: true,
       sender: {
         email: session.user.email,
         ipAddress,
